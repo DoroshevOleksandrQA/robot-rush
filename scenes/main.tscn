@@ -1,0 +1,215 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/port_level.tscn" id="1_level"]
+[ext_resource type="Script" path="res://scripts/game_ui.gd" id="2_ui"]
+[ext_resource type="Script" path="res://scripts/mobile_controls.gd" id="3_mobile"]
+
+[node name="Main" type="Node"]
+
+[node name="PortLevel" parent="." instance=ExtResource("1_level")]
+
+[node name="GameUI" type="CanvasLayer" parent="."]
+process_mode = 3
+script = ExtResource("2_ui")
+
+[node name="HUD" type="Control" parent="GameUI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Score" type="Label" parent="GameUI/HUD"]
+layout_mode = 0
+offset_left = 18.0
+offset_top = 14.0
+offset_right = 360.0
+offset_bottom = 48.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 22
+text = "Score: 0"
+
+[node name="Orbs" type="Label" parent="GameUI/HUD"]
+layout_mode = 0
+offset_left = 18.0
+offset_top = 48.0
+offset_right = 360.0
+offset_bottom = 80.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.7, 0.9, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 20
+text = "Orbs: 0"
+
+[node name="Distance" type="Label" parent="GameUI/HUD"]
+layout_mode = 0
+offset_left = 18.0
+offset_top = 80.0
+offset_right = 460.0
+offset_bottom = 114.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 20
+text = "Distance: 0 / 300 m"
+
+[node name="Energy" type="ProgressBar" parent="GameUI/HUD"]
+layout_mode = 0
+offset_left = 18.0
+offset_top = 120.0
+offset_right = 250.0
+offset_bottom = 146.0
+mouse_filter = 2
+max_value = 100.0
+value = 100.0
+show_percentage = false
+
+[node name="Shield" type="Label" parent="GameUI/HUD"]
+visible = false
+layout_mode = 0
+offset_left = 18.0
+offset_top = 152.0
+offset_right = 220.0
+offset_bottom = 186.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.84, 0.3, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 20
+text = "SHIELD"
+
+[node name="Boost" type="Label" parent="GameUI/HUD"]
+visible = false
+layout_mode = 0
+offset_left = 140.0
+offset_top = 152.0
+offset_right = 320.0
+offset_bottom = 186.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.45, 1, 0.7, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 20
+text = "BOOST"
+
+[node name="Pause" type="Button" parent="GameUI/HUD"]
+process_mode = 3
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -148.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 64.0
+grow_horizontal = 0
+theme_override_font_sizes/font_size = 18
+text = "Pause"
+
+[node name="Results" type="Panel" parent="GameUI"]
+visible = false
+process_mode = 3
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -250.0
+offset_top = -170.0
+offset_right = 250.0
+offset_bottom = 170.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Label" type="Label" parent="GameUI/Results"]
+layout_mode = 0
+offset_left = 24.0
+offset_top = 28.0
+offset_right = 476.0
+offset_bottom = 200.0
+theme_override_font_sizes/font_size = 26
+text = "Results"
+autowrap_mode = 2
+
+[node name="Restart" type="Button" parent="GameUI/Results"]
+process_mode = 3
+layout_mode = 0
+offset_left = 140.0
+offset_top = 230.0
+offset_right = 360.0
+offset_bottom = 286.0
+theme_override_font_sizes/font_size = 22
+text = "Restart"
+
+[node name="MobileControls" type="Control" parent="."]
+process_mode = 3
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_mobile")
+
+[node name="Joystick" type="Control" parent="MobileControls"]
+mouse_filter = 2
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Base" type="ColorRect" parent="MobileControls/Joystick"]
+mouse_filter = 2
+offset_right = 180.0
+offset_bottom = 180.0
+color = Color(1, 1, 1, 0.28)
+
+[node name="Knob" type="ColorRect" parent="MobileControls/Joystick"]
+mouse_filter = 2
+offset_left = 60.0
+offset_top = 60.0
+offset_right = 120.0
+offset_bottom = 120.0
+color = Color(1, 1, 1, 0.85)
+
+[node name="Buttons" type="Control" parent="MobileControls"]
+mouse_filter = 2
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Jump" type="Button" parent="MobileControls/Buttons"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 0.78
+anchor_top = 0.68
+anchor_right = 0.94
+anchor_bottom = 0.9
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_font_sizes/font_size = 22
+text = "Jump"
+
+[node name="Sprint" type="Button" parent="MobileControls/Buttons"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 0.78
+anchor_top = 0.44
+anchor_right = 0.94
+anchor_bottom = 0.64
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_font_sizes/font_size = 22
+text = "Boost"

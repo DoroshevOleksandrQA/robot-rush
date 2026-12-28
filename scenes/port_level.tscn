@@ -1,0 +1,80 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/robot.tscn" id="1_robot"]
+[ext_resource type="Script" path="res://scripts/level_manager.gd" id="2_level"]
+[ext_resource type="Script" path="res://scripts/camera_controller.gd" id="3_cam"]
+[ext_resource type="Script" path="res://scripts/level_builder.gd" id="4_builder"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
+sky_top_color = Color(0.42, 0.68, 0.92, 1)
+sky_horizon_color = Color(0.74, 0.84, 0.95, 1)
+ground_bottom_color = Color(0.32, 0.34, 0.36, 1)
+ground_horizon_color = Color(0.52, 0.56, 0.58, 1)
+sun_angle_max = 18.0
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMat")
+
+[sub_resource type="Environment" id="Env"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_energy = 1.05
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.64, 0.76, 0.88, 1)
+fog_density = 0.008
+fog_depth_begin = 40.0
+fog_depth_end = 115.0
+fog_depth_curve = 1.15
+tonemap_mode = 0
+glow_enabled = false
+ssao_enabled = false
+ssil_enabled = false
+ssr_enabled = false
+sdfgi_enabled = false
+
+[sub_resource type="BoxShape3D" id="FinishShape"]
+size = Vector3(10, 5, 4)
+
+[node name="PortLevel" type="Node3D"]
+script = ExtResource("2_level")
+
+[node name="Robot" parent="." instance=ExtResource("1_robot")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0.2, 5)
+
+[node name="CameraController" type="Node3D" parent="."]
+script = ExtResource("3_cam")
+
+[node name="SpringArm3D" type="SpringArm3D" parent="CameraController"]
+spring_length = 4.5
+collision_mask = 1
+margin = 0.25
+
+[node name="Camera3D" type="Camera3D" parent="CameraController/SpringArm3D"]
+current = true
+fov = 68.0
+near = 0.1
+far = 120.0
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.6428, 0.766, 0, -0.766, 0.6428, 8, 18, 12)
+light_color = Color(1, 0.97, 0.9, 1)
+light_energy = 1.15
+shadow_enabled = false
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env")
+
+[node name="FinishArea" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.2, -300)
+collision_layer = 0
+collision_mask = 2
+monitoring = true
+monitorable = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="FinishArea"]
+shape = SubResource("FinishShape")
+
+[node name="LevelBuilder" type="Node3D" parent="."]
+script = ExtResource("4_builder")
