@@ -58,5 +58,22 @@ func _init() -> void:
 	if east.distance_to(Vector3(1, 0, 0)) > 0.001 or east_right.distance_to(Vector3(0, 0, 1)) > 0.001:
 		ok = false
 		print("FAIL yawed camera ", east, east_right)
+
+	var yaw_track: float = Player.facing_yaw(Vector3(0, 0, -1))
+	if absf(yaw_track) > 0.001:
+		ok = false
+		print("FAIL facing down track ", yaw_track)
+	var yaw_east: float = Player.facing_yaw(Vector3(1, 0, 0))
+	if absf(wrapf(yaw_east + PI * 0.5, -PI, PI)) > 0.001:
+		ok = false
+		print("FAIL facing east ", yaw_east)
+	var sped: float = Player.approach(0.0, 8.0, 6.0, 0.5)
+	if absf(sped - 3.0) > 0.001:
+		ok = false
+		print("FAIL accel ", sped)
+	var stopped: float = Player.approach(8.0, 0.0, 8.0, 0.25)
+	if absf(stopped - 6.0) > 0.001:
+		ok = false
+		print("FAIL brake ", stopped)
 	print("SELF_CHECK ", "OK" if ok else "FAILED")
 	quit(0 if ok else 1)

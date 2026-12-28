@@ -1,23 +1,28 @@
 extends CharacterBody3D
 
-# Camera-relative CharacterBody3D. AnimationTree drives clips; physics never
-# applies root motion. Hip XZ travel baked into the GLB is stripped at runtime.
+# Route following for ROBOT RUSH 0.1.2.
+# Forward motion is along a Path3D. Strafe, jump and climb are player-controlled.
+# AnimationTree drives clips. Physics never applies root motion.
 
-@export var walk_speed: float = 4.0
+enum Gait { IDLE, RUN }
+
 @export var run_speed: float = 8.0
-@export var boost_multiplier: float = 1.5
-@export var acceleration: float = 14.0
-@export var deceleration: float = 18.0
-@export var air_control: float = 0.35
+@export var boost_speed: float = 14.0
+@export var strafe_speed: float = 4.0
+@export var acceleration: float = 6.0
+@export var deceleration: float = 8.0
+@export var air_control: float = 0.4
 @export var jump_velocity: float = 5.45
 @export var gravity: float = 9.81
 @export var coyote_time: float = 0.1
 @export var jump_buffer: float = 0.12
-@export var rotation_speed: float = 12.0
+@export var rotation_speed: float = 10.0
+@export var road_half_width: float = 6.1
 
 var coyote_timer: float = 0.0
 var jump_buffer_timer: float = 0.0
 var speed_boost_timer: float = 0.0
+var magnet_timer: float = 0.0
 var has_shield: bool = false
 var is_dead: bool = false
 var invuln: float = 0.0
@@ -32,6 +37,25 @@ var _use_tree: bool = false
 var _locomotion: String = ""
 var _boost_on: bool = false
 var _aura: MeshInstance3D
+var _blob: MeshInstance3D
+
+var _gait: int = Gait.IDLE
+var _path_speed: float = 0.0
+var _lateral_speed: float = 0.0
+var _touch_strafe: float = 0.0
+var _progress: float = -1.0
+var _curve: Curve3D
+var _was_on_floor: bool = true
+var _fall_speed: float = 0.0
+var _climb: float = -1.0
+var _climb_dur: float = 1.5
+var _c0: Vector3 = Vector3.ZERO
+var _c1: Vector3 = Vector3.ZERO
+var _c2: Vector3 = Vector3.ZERO
+var _climb_forward: Vector3 = Vector3(0, 0, -1)
+var _skeleton: Skeleton3D
+var _arm_bones: PackedInt32Array = PackedInt32Array()
+var _arms_active: bool = false
 
 signal shield_changed(active: bool)
 signal energy_changed(amount: int)
@@ -46,7 +70,7 @@ static func step_coyote(on_floor: bool, timer: float, window: float, delta: floa
 	return maxf(timer - delta, 0.0)
 
 static func camera_wish(cam_forward: Vector3, _cam_right: Vector3, input: Vector2) -> Vector3:
-	# input.x = strafe right, input.y = forward. Both axes are flattened.
+	# Kept for the 0.1.1 regression check. Gameplay no longer uses a stick.
 	var forward := cam_forward
 	forward.y = 0.0
 	if forward.length_squared() < 0.0001:
@@ -64,6 +88,17 @@ static func camera_wish(cam_forward: Vector3, _cam_right: Vector3, input: Vector
 		wish /= length
 	return wish
 
+static func facing_yaw(forward: Vector3) -> float:
+	# Godot looks down local -Z. yaw 0 faces world -Z.
+	var flat := Vector3(forward.x, 0.0, forward.z)
+	if flat.length_squared() < 0.0001:
+		return 0.0
+	flat = flat.normalized()
+	return atan2(-flat.x, -flat.z)
+
+static func approach(current: float, target: float, rate: float, delta: float) -> float:
+	return move_toward(current, target, rate * delta)
+
 func _ready() -> void:
 	add_to_group("player")
 	motion_mode = MOTION_MODE_GROUNDED
@@ -73,6 +108,7 @@ func _ready() -> void:
 	up_direction = Vector3.UP
 	last_checkpoint = global_position
 	_build_aura()
+	_build_blob()
 	_setup_animations()
 
 func _build_aura() -> void:
@@ -86,14 +122,31 @@ func _build_aura() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.25, 0.8, 1.0, 0.16)
+	mat.albedo_color = Color(1.0, 0.55, 0.15, 0.16)
 	mat.emission_enabled = true
-	mat.emission = Color(0.3, 0.85, 1.0)
-	mat.emission_energy_multiplier = 1.4
+	mat.emission = Color(1.0, 0.5, 0.12)
+	mat.emission_energy_multiplier = 1.2
 	_aura.material_override = mat
 	_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_aura.visible = false
 	add_child(_aura)
+
+func _build_blob() -> void:
+	_blob = MeshInstance3D.new()
+	_blob.name = "BlobShadow"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.15, 1.15)
+	_blob.mesh = quad
+	_blob.rotation.x = -PI * 0.5
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.0, 0.0, 0.0, 0.38)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_blob.material_override = mat
+	_blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_blob.top_level = true
+	add_child(_blob)
 
 func _setup_animations() -> void:
 	var model := get_node_or_null("Model")
@@ -101,6 +154,13 @@ func _setup_animations() -> void:
 		push_warning("Robot model missing")
 		return
 	anim_player = _find_player(model)
+	_skeleton = _find_skeleton(model)
+	if _skeleton:
+		for bone_i in _skeleton.get_bone_count():
+			var bone_name := String(_skeleton.get_bone_name(bone_i)).to_lower()
+			if bone_name.find("leftarm") >= 0 or bone_name.find("rightarm") >= 0 or bone_name.find("leftforearm") >= 0 or bone_name.find("rightforearm") >= 0:
+				_arm_bones.append(bone_i)
+		print("Robot Rush arm bones: ", _arm_bones.size())
 	if anim_player == null:
 		push_warning("No AnimationPlayer in GLB")
 		return
@@ -127,6 +187,15 @@ func _find_player(node: Node) -> AnimationPlayer:
 			return found
 	return null
 
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node
+	for child in node.get_children():
+		var found := _find_skeleton(child)
+		if found:
+			return found
+	return null
+
 func _pick_exact(name: String) -> String:
 	var want := name.to_lower()
 	for anim_name in available_anims:
@@ -141,8 +210,6 @@ func _pick_jump() -> String:
 	return _pick_exact("jump")
 
 func _lock_locomotion_in_place() -> void:
-	# Walk/run/fall carry the hips forward in the clip. Lock XZ to the first
-	# key so the mesh stays inside the capsule. Y is kept (bob, crouch, defeat).
 	var libs: PackedStringArray = anim_player.get_animation_library_list()
 	var locked := 0
 	for lib_name in libs:
@@ -248,43 +315,104 @@ func _link(machine: AnimationNodeStateMachine, from_state: String, to_state: Str
 	transition.switch_mode = AnimationNodeStateMachineTransition.SWITCH_MODE_IMMEDIATE
 	machine.add_transition(from_state, to_state, transition)
 
+func is_running() -> bool:
+	return _gait == Gait.RUN and not is_dead
+
+func get_run_distance() -> float:
+	return maxf(_progress, 0.0)
+
+func get_planar_speed() -> float:
+	return Vector2(velocity.x, velocity.z).length()
+
+func set_run_enabled(enabled: bool) -> void:
+	if is_dead or _climb >= 0.0:
+		return
+	var next := Gait.RUN if enabled else Gait.IDLE
+	if next == _gait:
+		return
+	_gait = next
+	var cam := get_tree().get_first_node_in_group("camera_rig")
+	if cam and cam.has_method("on_gait"):
+		cam.on_gait(next == Gait.RUN)
+
+func set_touch_strafe(value: float) -> void:
+	_touch_strafe = clampf(value, -1.0, 1.0)
+
+func request_jump() -> void:
+	if is_dead or _climb >= 0.0:
+		return
+	jump_buffer_timer = jump_buffer
+
+func request_climb() -> void:
+	try_climb()
+
+func hazard_ahead() -> bool:
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return false
+	var forward := _route_forward()
+	var origin := global_position + Vector3(0.0, 0.45, 0.0)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * 8.0 + Vector3(0, -1.2, 0))
+	query.collision_mask = 1
+	query.exclude = [self]
+	return not space.intersect_ray(query).is_empty()
+
 func _physics_process(delta: float) -> void:
 	if is_dead:
+		_update_blob()
 		return
 	if invuln > 0.0:
 		invuln = maxf(invuln - delta, 0.0)
 	if speed_boost_timer > 0.0:
 		speed_boost_timer = maxf(speed_boost_timer - delta, 0.0)
+	if magnet_timer > 0.0:
+		magnet_timer = maxf(magnet_timer - delta, 0.0)
 	_sync_boost_visual()
+	_read_keys()
+	if _curve == null:
+		_bind_path()
+	if _climb >= 0.0:
+		_step_climb(delta)
+		_update_blob()
+		return
 
 	var on_floor := is_on_floor()
 	coyote_timer = step_coyote(on_floor, coyote_timer, coyote_time, delta)
 	if jump_buffer_timer > 0.0:
 		jump_buffer_timer = maxf(jump_buffer_timer - delta, 0.0)
-	if Input.is_action_just_pressed("jump"):
-		jump_buffer_timer = jump_buffer
-
-	var wish := _wish_direction()
-	var wish_len := wish.length()
-	var wish_dir := wish / wish_len if wish_len > 0.001 else Vector3.ZERO
-	var max_speed := walk_speed
-	if Input.is_action_pressed("sprint"):
-		max_speed = run_speed
-	if speed_boost_timer > 0.0:
-		max_speed *= boost_multiplier
-	max_speed *= wish_len
-
-	var rate := deceleration
-	if wish_len > 0.05:
-		rate = acceleration
 	if not on_floor:
-		rate *= air_control
-	var horiz := Vector3(velocity.x, 0.0, velocity.z)
-	var target := wish_dir * max_speed
-	horiz = horiz.move_toward(target, rate * delta)
-	velocity.x = horiz.x
-	velocity.z = horiz.z
+		_fall_speed = minf(_fall_speed, velocity.y)
 
+	var forward := _route_forward()
+	var right := forward.cross(Vector3.UP)
+	if right.length_squared() < 0.0001:
+		right = Vector3.RIGHT
+	else:
+		right = right.normalized()
+	if _curve:
+		_progress = _closest_offset(global_position)
+		var center := _curve.sample_baked(_progress)
+		var side_off := (global_position - center).dot(right)
+		if absf(side_off) > road_half_width and signf(_strafe_axis()) == signf(side_off):
+			_touch_strafe = 0.0
+
+	var target_forward := 0.0
+	if _gait == Gait.RUN:
+		target_forward = boost_speed if speed_boost_timer > 0.0 else run_speed
+	var rate := acceleration if target_forward > _path_speed else deceleration
+	if not on_floor:
+		rate = maxf(rate * 0.35, 1.0)
+		target_forward = _path_speed
+	_path_speed = approach(_path_speed, target_forward, rate, delta)
+	if _path_speed < 0.05 and _gait == Gait.IDLE:
+		_path_speed = 0.0
+
+	var lat_rate := 12.0 if on_floor else 12.0 * air_control
+	_lateral_speed = approach(_lateral_speed, _strafe_axis() * strafe_speed, lat_rate, delta)
+
+	var wish := forward * _path_speed + right * _lateral_speed
+	velocity.x = wish.x
+	velocity.z = wish.z
 	if not on_floor:
 		velocity.y -= gravity * delta
 	elif velocity.y < 0.0:
@@ -296,30 +424,210 @@ func _physics_process(delta: float) -> void:
 		coyote_timer = 0.0
 		on_floor = false
 
-	var face := horiz if horiz.length() > 0.75 else wish_dir
-	if face.length() > 0.1:
-		var target_yaw := atan2(face.x, face.z)
-		rotation.y = lerp_angle(rotation.y, target_yaw, rotation_speed * delta)
+	if on_floor and not _was_on_floor:
+		if _fall_speed < -7.0:
+			_path_speed *= 0.75
+		_fall_speed = 0.0
+	_was_on_floor = on_floor
 
+	rotation.y = lerp_angle(rotation.y, facing_yaw(forward), rotation_speed * delta)
 	move_and_slide()
 	_update_locomotion()
+	_update_blob()
 	if global_position.y < -3.0:
 		call_deferred("_deferred_respawn")
 
-func _wish_direction() -> Vector3:
-	var keys := Input.get_vector("move_left", "move_right", "move_back", "move_forward")
-	var stick := Vector2.ZERO
-	var mobile := get_tree().get_first_node_in_group("mobile_controls")
-	if mobile and mobile.has_method("get_stick"):
-		stick = mobile.get_stick()
-	var input := (keys + stick).limit_length(1.0)
-	var cam := get_viewport().get_camera_3d()
-	var forward := Vector3(0.0, 0.0, -1.0)
-	var right := Vector3.RIGHT
-	if cam:
-		forward = -cam.global_transform.basis.z
-		right = cam.global_transform.basis.x
-	return camera_wish(forward, right, input)
+func _process(_delta: float) -> void:
+	# AnimationTree writes poses during physics. Arm override is applied after that.
+	if _climb >= 0.0 and not _arm_bones.is_empty():
+		var lift := sin(clampf(_climb / _climb_dur, 0.0, 0.72) / 0.72 * PI)
+		_apply_arm_lift(lift)
+		_arms_active = true
+	elif _arms_active:
+		_clear_arms()
+
+func _read_keys() -> void:
+	if Input.is_action_just_pressed("move_forward") or Input.is_action_just_pressed("sprint"):
+		set_run_enabled(true)
+	if Input.is_action_just_pressed("move_back") or Input.is_action_just_pressed("stop"):
+		set_run_enabled(false)
+	if Input.is_action_just_pressed("jump"):
+		request_jump()
+	if Input.is_action_just_pressed("climb"):
+		request_climb()
+
+func _strafe_axis() -> float:
+	var keys := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
+	return clampf(_touch_strafe + keys, -1.0, 1.0)
+
+func _bind_path() -> void:
+	var path := get_tree().get_first_node_in_group("race_path") as Path3D
+	if path == null or path.curve == null or path.curve.point_count < 2:
+		return
+	_curve = path.curve
+	_curve.bake_interval = 0.4
+	_progress = _closest_offset(global_position, true)
+
+func _route_forward() -> Vector3:
+	if _curve == null:
+		return Vector3(0.0, 0.0, -1.0)
+	var length := _curve.get_baked_length()
+	var dist := 0.0 if _progress < 0.0 else _progress
+	var ahead := clampf(dist + 1.25, 0.0, length)
+	var behind := clampf(dist - 0.2, 0.0, length)
+	var delta := _curve.sample_baked(ahead) - _curve.sample_baked(behind)
+	delta.y = 0.0
+	if delta.length_squared() < 0.0001:
+		return Vector3(0.0, 0.0, -1.0)
+	return delta.normalized()
+
+func _closest_offset(point: Vector3, full: bool = false) -> float:
+	var length := _curve.get_baked_length()
+	var start := 0.0
+	var end := length
+	if not full and _progress >= 0.0:
+		start = maxf(_progress - 14.0, 0.0)
+		end = minf(_progress + 14.0, length)
+	var best := start
+	var best_d := INF
+	var dist := start
+	while dist <= end:
+		var sample := _curve.sample_baked(dist)
+		var flat := Vector2(sample.x - point.x, sample.z - point.z)
+		var score := flat.length_squared()
+		if score < best_d:
+			best_d = score
+			best = dist
+		dist += 0.5
+	return best
+
+func try_climb() -> bool:
+	if is_dead or _climb >= 0.0:
+		return false
+	var forward := _route_forward()
+	if forward.length_squared() < 0.01:
+		forward = Vector3(0, 0, -1)
+	var right := forward.cross(Vector3.UP).normalized()
+	var dirs: Array[Vector3] = [
+		forward,
+		-right,
+		right,
+		(forward - right).normalized(),
+		(forward + right).normalized(),
+	]
+	for dir in dirs:
+		if _begin_climb(dir):
+			return true
+	return false
+
+func _begin_climb(forward: Vector3) -> bool:
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return false
+	var hit: Dictionary = {}
+	for height in [0.45, 0.95, 1.45]:
+		var origin := global_position + Vector3(0.0, height, 0.0)
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * 1.2)
+		query.collision_mask = 1
+		query.exclude = [self]
+		hit = space.intersect_ray(query)
+		if not hit.is_empty():
+			break
+	if hit.is_empty():
+		return false
+	var wall: Vector3 = hit.position
+	var probe := wall + forward * 0.5 + Vector3(0.0, 3.2, 0.0)
+	var down := PhysicsRayQueryParameters3D.create(probe, probe + Vector3(0.0, -3.3, 0.0))
+	down.collision_mask = 1
+	down.exclude = [self]
+	var top := space.intersect_ray(down)
+	if top.is_empty():
+		return false
+	var ledge_y: float = top.position.y
+	var rise := ledge_y - global_position.y
+	if rise < 0.4 or rise > 2.65:
+		return false
+	var head := PhysicsRayQueryParameters3D.create(top.position + Vector3(0, 0.35, 0), top.position + Vector3(0, 1.9, 0))
+	head.collision_mask = 1
+	head.exclude = [self]
+	if not space.intersect_ray(head).is_empty():
+		return false
+	_c0 = global_position
+	_c1 = wall + Vector3(0.0, rise * 0.92, 0.0)
+	_c1.y = ledge_y - 0.02
+	_c2 = top.position + forward * 0.55
+	_c2.y = ledge_y + 0.02
+	_climb_forward = forward
+	_climb = 0.0
+	_climb_dur = 1.45
+	velocity = Vector3.ZERO
+	rotation.y = facing_yaw(forward)
+	return true
+
+func _step_climb(delta: float) -> void:
+	_climb += delta
+	var t := clampf(_climb / _climb_dur, 0.0, 1.0)
+	var pos: Vector3
+	if t < 0.22:
+		pos = _c0.lerp(_c0 + _climb_forward * 0.35, _smooth(t / 0.22))
+	elif t < 0.62:
+		pos = (_c0 + _climb_forward * 0.35).lerp(_c1, _smooth((t - 0.22) / 0.4))
+	else:
+		pos = _c1.lerp(_c2, _smooth((t - 0.62) / 0.38))
+	global_position = pos
+	rotation.y = facing_yaw(_climb_forward)
+	_travel("jump" if t < 0.85 else "idle")
+	if t >= 1.0:
+		_climb = -1.0
+		velocity = Vector3.ZERO
+		_fall_speed = 0.0
+		_was_on_floor = false
+
+func _smooth(u: float) -> float:
+	u = clampf(u, 0.0, 1.0)
+	return u * u * (3.0 - 2.0 * u)
+
+func _apply_arm_lift(amount: float) -> void:
+	if _skeleton == null:
+		return
+	for idx in _arm_bones:
+		var current := _skeleton.get_bone_global_pose(idx)
+		var bone_name := String(_skeleton.get_bone_name(idx)).to_lower()
+		var angle := -1.15 * amount
+		if bone_name.find("fore") >= 0:
+			angle = -0.75 * amount
+		current.basis = current.basis * Basis(Quaternion(Vector3(1, 0, 0), angle))
+		_skeleton.set_bone_global_pose_override(idx, current, clampf(amount, 0.0, 1.0), true)
+
+func _clear_arms() -> void:
+	_arms_active = false
+	if _skeleton == null:
+		return
+	for idx in _arm_bones:
+		_skeleton.set_bone_global_pose_override(idx, Transform3D.IDENTITY, 0.0, false)
+
+func _update_blob() -> void:
+	if _blob == null:
+		return
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return
+	var origin := global_position + Vector3(0.0, 0.4, 0.0)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + Vector3(0, -6.0, 0))
+	query.collision_mask = 1
+	query.exclude = [self]
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		_blob.visible = false
+		return
+	var height := maxf(global_position.y - hit.position.y, 0.0)
+	_blob.visible = height < 5.0
+	_blob.global_position = hit.position + Vector3(0.0, 0.03, 0.0)
+	var spread := clampf(1.0 + height * 0.22, 0.7, 2.2)
+	_blob.scale = Vector3(spread, spread, 1.0)
+	var mat := _blob.material_override as StandardMaterial3D
+	if mat:
+		mat.albedo_color.a = clampf(0.42 - height * 0.07, 0.08, 0.42)
 
 func _update_locomotion() -> void:
 	if _playback == null and _use_tree and anim_tree:
@@ -366,6 +674,9 @@ func apply_speed_boost(duration: float) -> void:
 	speed_boost_timer = maxf(speed_boost_timer, duration)
 	_sync_boost_visual()
 
+func apply_magnet(duration: float) -> void:
+	magnet_timer = maxf(magnet_timer, duration)
+
 func add_shield() -> void:
 	has_shield = true
 	shield_changed.emit(true)
@@ -389,7 +700,14 @@ func _deferred_respawn() -> void:
 func respawn() -> void:
 	global_position = last_checkpoint
 	velocity = Vector3.ZERO
+	_path_speed = 0.0
+	_lateral_speed = 0.0
+	_gait = Gait.IDLE
+	_climb = -1.0
 	coyote_timer = 0.0
+	_fall_speed = 0.0
+	if _curve:
+		_progress = _closest_offset(global_position, true)
 
 func set_checkpoint(pos: Vector3) -> void:
 	last_checkpoint = pos
@@ -399,6 +717,7 @@ func die() -> void:
 		return
 	is_dead = true
 	velocity = Vector3.ZERO
+	_gait = Gait.IDLE
 	_travel("defeat")
 	died.emit()
 
@@ -407,4 +726,5 @@ func finish() -> void:
 		return
 	is_dead = true
 	velocity = Vector3.ZERO
+	_gait = Gait.IDLE
 	finished.emit()

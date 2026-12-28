@@ -26,7 +26,11 @@ func _process(_delta: float) -> void:
 	if player == null or ui == null or _race_over:
 		return
 	var dist := clampf(-player.global_position.z, 0.0, 300.0)
+	if player.has_method("get_run_distance"):
+		dist = clampf(player.get_run_distance(), 0.0, 300.0)
 	ui.set_distance(dist)
+	if ui.has_method("set_speed") and player.has_method("get_planar_speed"):
+		ui.set_speed(player.get_planar_speed() * 3.6)
 	if player.global_position.z < -302.0:
 		_on_finish(player)
 
